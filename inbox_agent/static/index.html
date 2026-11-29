@@ -1,0 +1,675 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f5f1">
+  <title>Inbox Relay</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #18221e;
+      --muted: #66736c;
+      --soft: #8b9690;
+      --line: #dfe4df;
+      --paper: #ffffff;
+      --canvas: #f4f5f1;
+      --green: #236447;
+      --green-dark: #174b35;
+      --green-pale: #e5f0e8;
+      --green-wash: #f3f8f4;
+      --amber: #9a6514;
+      --red: #a63f38;
+      --navy: #15221d;
+      --shadow: 0 1px 2px rgba(19, 33, 26, .04), 0 10px 24px rgba(19, 33, 26, .035);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--canvas);
+      color: var(--ink);
+      font: 14px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    button, textarea { font: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, textarea:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visible { outline: 3px solid rgba(35, 100, 71, .25); outline-offset: 2px; }
+    button:focus-visible, textarea:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visible {
+      outline: 3px solid rgba(35, 100, 71, .25); outline-offset: 2px;
+    }
+    .shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
+    .sidebar {
+      display: flex; flex-direction: column; padding: 25px 14px 18px;
+      background: var(--navy); color: #dce7df;
+    }
+    .brand { display: flex; align-items: center; gap: 11px; padding: 0 10px 37px; }
+    .brand-mark {
+      display: grid; place-items: center; width: 38px; height: 38px;
+      border-radius: 11px; background: #d8eadc; color: var(--green-dark); font-size: 17px; font-weight: 800;
+    }
+    .brand-name { color: #fff; font-size: 15px; font-weight: 720; letter-spacing: -.35px; }
+    .brand-caption { color: #91a49a; font-size: 10px; }
+    .nav-label { padding: 0 11px 9px; color: #7e9488; font-size: 10px; font-weight: 750; letter-spacing: 1.1px; text-transform: uppercase; }
+    .nav-item {
+      display: flex; align-items: center; gap: 11px; margin: 2px 0; padding: 11px 12px;
+      width: 100%; border: 0; border-radius: 7px; background: transparent; color: #aebeb4;
+      font-size: 12px; font-weight: 650; text-align: left;
+    }
+    div.nav-item { display: none; }
+    .nav-item.active { background: #2a3a32; color: #f3f8f4; }
+    .nav-icon { width: 18px; color: #86ad94; font-size: 14px; text-align: center; }
+    .nav-count { margin-left: auto; min-width: 20px; padding: 1px 6px; border-radius: 20px; background: #d8eadc; color: var(--green-dark); font-size: 10px; text-align: center; }
+    .sidebar-bottom { margin-top: auto; }
+    .safety-note { padding: 13px; border: 1px solid #34483d; border-radius: 8px; background: #1c2b24; }
+    .safety-note strong { display: block; margin-bottom: 4px; color: #e9f1eb; font-size: 11px; }
+    .safety-note p { margin: 0; color: #9cb0a4; font-size: 10px; line-height: 1.6; }
+    main { min-width: 0; }
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between; min-height: 76px;
+      padding: 0 48px; border-bottom: 1px solid var(--line); background: rgba(244,245,241,.88);
+    }
+    .crumb { color: var(--muted); font-size: 12px; }
+    .top-right { display: flex; align-items: center; gap: 12px; }
+    .secure-pill, .dry-pill {
+      display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px;
+      border: 1px solid var(--line); border-radius: 99px; background: white; color: #56625c; font-size: 10px; font-weight: 750; letter-spacing: .25px;
+    }
+    .secure-dot { width: 7px; height: 7px; border-radius: 100%; background: #50a474; }
+    .dry-pill.live { border-color: #ebd6d3; background: #fff8f7; }
+    .avatar { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: #e5eee8; color: var(--green-dark); font-size: 12px; font-weight: 700; }
+    .content { width: min(1160px, 100%); margin: 0 auto; padding: 52px 48px 72px; }
+    .welcome { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 34px; }
+    .eyebrow { margin-bottom: 8px; color: var(--green); font-size: 10px; font-weight: 800; letter-spacing: 1.25px; text-transform: uppercase; }
+    h1 { margin: 0; font-size: clamp(27px, 3vw, 36px); line-height: 1.12; letter-spacing: -1.45px; }
+    .welcome p { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+    .primary-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 9px;
+      min-height: 40px; padding: 0 15px; border: 0; border-radius: 7px;
+      background: var(--green); color: #fff; font-size: 11px; font-weight: 750;
+      box-shadow: 0 4px 10px rgba(35,100,71,.16); transition: background .15s ease, transform .15s ease;
+    }
+    .primary-btn:hover { background: var(--green-dark); transform: translateY(-1px); }
+    button:disabled { cursor: wait; opacity: .62; }
+    .stats { display: grid; grid-template-columns: 1.05fr 1fr 1fr; gap: 12px; margin-bottom: 42px; }
+    .stat {
+      min-height: 98px; padding: 17px 18px; border: 1px solid var(--line);
+      border-radius: 8px; background: var(--paper); box-shadow: var(--shadow);
+    }
+    .stat-label { color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .45px; text-transform: uppercase; }
+    .stat-value { display: flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 20px; font-weight: 730; letter-spacing: -.6px; }
+    .stat-icon { display:grid; place-items:center; width:25px; height:25px; border-radius:50%; background:var(--green-pale); color:var(--green); font-size: 13px; }
+    .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 15px; }
+    h2 { margin: 0; font-size: 15px; letter-spacing: -.35px; }
+    .section-subtitle { margin-top: 3px; color: var(--muted); font-size: 11px; }
+    .view-intro { margin-bottom: 30px; }
+    .view-intro h1 { max-width: 620px; }
+    .view-intro p { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+    .settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .settings-card { padding: 19px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); box-shadow: var(--shadow); }
+    .settings-card h2 { margin-bottom: 5px; }
+    .settings-card p { margin: 0; color: var(--muted); font-size: 11px; }
+    .settings-list { display: grid; gap: 9px; margin: 17px 0; }
+    .settings-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 8px; border-bottom: 1px solid #edf0ec; color: var(--muted); font-size: 11px; }
+    .settings-row strong { color: var(--ink); font-size: 11px; font-weight: 700; text-align: right; }
+    .refresh-note { color: #8c9690; font-size: 11px; }
+    .queue-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 15px; }
+    .queue-filter { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 10px; font-weight: 750; }
+    .queue-filter select { min-height: 32px; padding: 0 27px 0 9px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); font: inherit; }
+    .queue-tools .action-btn { margin-left: auto; }
+    .snooze-note { color: var(--soft); font-size: 10px; }
+    .cards { display: grid; gap: 13px; }
+    .queue-group { display: grid; gap: 9px; }
+    .queue-group + .queue-group { margin-top: 8px; }
+    .queue-group-title { color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: .7px; text-transform: uppercase; }
+    .approval-card, .activity-card {
+      border: 1px solid var(--line); border-radius: 8px; background: var(--paper); box-shadow: var(--shadow);
+    }
+    .approval-card { overflow: hidden; }
+    .approval-card { transition: border-color .16s ease, box-shadow .16s ease; }
+    .approval-card:hover { border-color: #c8d5cc; box-shadow: 0 8px 24px rgba(19,33,26,.06); }
+    .card-main { padding: 20px 21px 18px; }
+    .card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 11px; }
+    .tag { padding: 3px 7px; border-radius: 4px; background: #eef1ee; color: #56625c; font-size: 9px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; }
+    .tag.reply { background: #eef0fa; color: #5b62a0; }
+    .tag.task { background: #eaf3ed; color: #367251; }
+    .tag.event { background: #f8efe5; color: #9a662b; }
+    .urgency { color: var(--muted); font-size: 11px; }
+    .urgency.high { color: var(--red); }
+    .card-title { margin: 0 0 5px; font-size: 16px; font-weight: 700; letter-spacing: -.2px; }
+    .sender { color: var(--muted); font-size: 11px; }
+    .email-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 18px; margin-top: 12px; padding: 10px 12px; border-left: 2px solid #dce9df; background: #fafcf9; }
+    .email-detail { min-width: 0; color: #536057; font-size: 10px; overflow-wrap: anywhere; }
+    .email-detail strong { display: block; margin-bottom: 1px; color: var(--soft); font-size: 9px; font-weight: 800; letter-spacing: .45px; text-transform: uppercase; }
+    .proposed-label { margin: 13px 0 5px; color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .55px; text-transform: uppercase; }
+    .summary { margin: 12px 0; color: #46534c; font-size: 12px; }
+    .why-label { margin-bottom: -8px; color: var(--muted); font-size: 10px; font-weight: 750; letter-spacing: .4px; text-transform: uppercase; }
+    .preview {
+      margin: 0; padding: 12px 14px; border: 1px solid #edf0ec; border-radius: 6px;
+      background: #f7f9f7; color: #4f5d55; font: 11px/1.7 ui-monospace, SFMono-Regular, Consolas, monospace;
+      white-space: pre-wrap; overflow-wrap: anywhere;
+    }
+    .edit-area { display: none; width: 100%; min-height: 120px; margin-top: 10px; padding: 11px; border: 1px solid #cbd9ce; border-radius: 7px; outline-color: var(--green); resize: vertical; }
+    .edit-area.visible { display: block; }
+    .edit-fields { display: none; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; padding: 12px; border: 1px solid #cbd9ce; border-radius: 7px; background: #fbfdfb; }
+    .edit-fields.visible { display: grid; }
+    .edit-field { display: grid; gap: 4px; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .25px; text-transform: uppercase; }
+    .edit-field.wide { grid-column: 1 / -1; }
+    .edit-field input, .edit-field textarea { width: 100%; padding: 8px 9px; border: 1px solid #cbd9ce; border-radius: 6px; background: white; color: var(--ink); font: 12px/1.4 ui-sans-serif, system-ui, sans-serif; outline-color: var(--green); text-transform: none; letter-spacing: normal; }
+    .edit-field textarea { min-height: 62px; resize: vertical; }
+    .email-context { margin-top: 10px; border: 1px solid #edf0ec; border-radius: 7px; background: #fafbf9; }
+    .email-context summary { padding: 9px 11px; color: #536057; cursor: pointer; font-size: 11px; font-weight: 700; }
+    .email-context .preview { margin: 0 10px 10px; background: white; }
+    .card-actions { display: flex; align-items: center; gap: 8px; padding: 11px 20px; border-top: 1px solid #edf0ec; background: #fbfcfa; }
+    .action-btn { min-height: 33px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: white; color: #56625c; font-size: 10px; font-weight: 750; }
+    .action-btn:hover { border-color: #bdc9c1; }
+    .action-btn.approve { border-color: var(--green); background: var(--green); color: white; }
+    .action-btn.approve:hover { background: var(--green-dark); }
+    .action-spacer { flex: 1; }
+    .empty-state { padding: 48px 20px; border: 1px dashed #ccd7cf; border-radius: 8px; background: var(--green-wash); text-align: center; }
+    .empty-icon { display: grid; place-items: center; width: 44px; height: 44px; margin: 0 auto 13px; border-radius: 50%; background: var(--green-pale); color: var(--green); font-size: 20px; }
+    .empty-state strong { display: block; font-size: 13px; }
+    .empty-state p { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
+    .activity-section { margin-top: 42px; }
+    .activity-list { display: grid; gap: 9px; }
+    .activity-card { display: flex; align-items: center; gap: 12px; padding: 13px 15px; box-shadow: none; }
+    .activity-icon { display: grid; place-items: center; flex: 0 0 30px; height: 30px; border-radius: 8px; background: var(--green-pale); color: var(--green); }
+    .activity-text { flex: 1; min-width: 0; color: #48554e; font-size: 11px; }
+    .activity-time { margin-top: 3px; color: #98a19b; font-size: 10px; }
+    .file-link { color: var(--green); font-size: 10px; font-weight: 700; text-decoration: none; }
+    .file-link:hover { text-decoration: underline; }
+    .status-error { display: none; margin: 0 0 15px; padding: 11px 13px; border: 1px solid #eed7d3; border-radius: 8px; background: #fff7f5; color: #a64740; font-size: 11px; }
+    .status-error.visible { display: block; }
+    .toast { position: fixed; right: 24px; bottom: 24px; z-index: 3; max-width: min(400px, calc(100vw - 32px)); padding: 12px 16px; border-radius: 7px; background: #1b2821; color: white; font-size: 11px; font-weight: 600; box-shadow: 0 8px 24px #17231d33; opacity: 0; pointer-events: none; transform: translateY(8px); transition: .2s ease; }
+    .toast.visible { opacity: 1; transform: translateY(0); }
+    @media (max-width: 800px) {
+      .shell { grid-template-columns: 1fr; }
+      .sidebar { display: none; }
+      .topbar { min-height: 62px; padding: 0 20px; }
+      .content { padding: 32px 20px 52px; }
+    }
+    @media (max-width: 560px) {
+      .welcome { align-items: flex-start; flex-direction: column; }
+      .stats { grid-template-columns: 1fr; gap: 8px; }
+      .stat { min-height: 78px; padding: 13px 15px; }
+      .stat-value { margin-top: 5px; font-size: 18px; }
+      .secure-pill { display: none; }
+      .card-main { padding: 16px; }
+      .card-actions { padding: 10px 12px; }
+      .action-btn { padding: 0 9px; }
+      .queue-tools .action-btn { margin-left: 0; }
+      .email-details { grid-template-columns: 1fr; }
+      .settings-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">✉</div>
+        <div><div class="brand-name">Inbox Relay</div><div class="brand-caption">Your approval workspace</div></div>
+      </div>
+      <div class="nav-label">Workspace</div>
+      <button class="nav-item active" type="button" data-view="overview" aria-current="page"><span class="nav-icon" aria-hidden="true">O</span>Overview</button>
+      <button class="nav-item" type="button" data-view="review"><span class="nav-icon" aria-hidden="true">R</span>Needs your review<span class="nav-count" id="nav-review-count">0</span></button>
+      <button class="nav-item" type="button" data-view="activity"><span class="nav-icon" aria-hidden="true">A</span>Activity</button>
+      <button class="nav-item" type="button" data-view="settings"><span class="nav-icon" aria-hidden="true">S</span>Settings</button>
+      <div class="nav-item active"><span class="nav-icon" aria-hidden="true">▦</span>Overview</div>
+      <div class="nav-item"><span class="nav-icon" aria-hidden="true">☑</span>Needs your review<span class="nav-count" id="nav-count">0</span></div>
+      <div class="sidebar-bottom">
+        <div class="safety-note">
+          <strong>Nothing happens without you</strong>
+          <p>Every reply, task, and calendar event waits for your approval before it is carried out.</p>
+        </div>
+      </div>
+    </aside>
+
+    <main>
+      <header class="topbar">
+        <div class="crumb">Workspace <span aria-hidden="true">/</span> <span id="crumb-current">Overview</span></div>
+        <div class="top-right">
+          <span class="secure-pill"><span class="secure-dot"></span> Local &amp; private</span>
+          <span class="dry-pill" id="dry-pill">DRY RUN</span>
+          <span class="avatar" aria-label="Inbox Relay">IR</span>
+        </div>
+      </header>
+
+      <div class="content">
+        <section class="welcome">
+          <div>
+          <div class="eyebrow">Inbox operations</div>
+          <h1>Your inbox, ready for a decision.</h1>
+          <p>Review each proposed action before Inbox Relay acts on your behalf.</p>
+          </div>
+          <button class="primary-btn" id="check-button" type="button"><span aria-hidden="true">↻</span> Check inbox</button>
+        </section>
+
+        <section class="view-intro" id="review-intro" hidden>
+          <div class="eyebrow">Approval queue</div>
+          <h1>Every action starts with your review.</h1>
+          <p>Approve, edit, or skip suggested replies, tasks, and calendar events.</p>
+        </section>
+
+        <section class="view-intro" id="activity-intro" hidden>
+          <div class="eyebrow">Activity log</div>
+          <h1>A record of completed work.</h1>
+          <p>See the actions Inbox Relay has carried out since it started.</p>
+        </section>
+
+        <section class="view-intro" id="settings-intro" hidden>
+          <div class="eyebrow">System health</div>
+          <h1>Connections and safeguards.</h1>
+          <p>Inbox Relay is intentionally configured locally. Secrets are never displayed here.</p>
+        </section>
+
+        <section class="settings-grid" id="settings-section" hidden aria-label="Settings and health">
+          <article class="settings-card">
+            <h2>Service status</h2>
+            <p>Check the inbox connection without exposing account credentials.</p>
+            <div class="settings-list">
+              <div class="settings-row"><span>Last inbox check</span><strong id="health-last-check">Not yet</strong></div>
+              <div class="settings-row"><span>Poll interval</span><strong id="health-poll-interval">—</strong></div>
+              <div class="settings-row"><span>Connection state</span><strong id="health-connection">Waiting for check</strong></div>
+            </div>
+            <button class="primary-btn" id="settings-check-button" type="button">Test inbox connection</button>
+          </article>
+          <article class="settings-card">
+            <h2>Safety configuration</h2>
+            <p>Runtime settings are managed through your local environment file.</p>
+            <div class="settings-list">
+              <div class="settings-row"><span>Action mode</span><strong id="health-mode">—</strong></div>
+              <div class="settings-row"><span>Calendar backend</span><strong id="health-calendar">—</strong></div>
+              <div class="settings-row"><span>Dashboard access</span><strong>Localhost only</strong></div>
+            </div>
+          </article>
+        </section>
+
+        <div class="status-error" id="error-banner" role="status"></div>
+
+        <section class="stats" id="stats-section" aria-label="Agent status">
+          <div class="stat"><div class="stat-label">Waiting for your review</div><div class="stat-value"><span class="stat-icon" aria-hidden="true">☷</span><span id="pending-count">—</span></div></div>
+          <div class="stat"><div class="stat-label">Calendar connection</div><div class="stat-value"><span class="stat-icon" aria-hidden="true">◷</span><span id="calendar-name">—</span></div></div>
+          <div class="stat"><div class="stat-label">Last inbox check</div><div class="stat-value"><span class="stat-icon" aria-hidden="true">↻</span><span id="last-check">Starting…</span></div></div>
+        </section>
+
+        <section id="queue-section">
+          <div class="section-heading">
+            <div><h2 id="queue-title">Needs your review</h2><div class="section-subtitle" id="queue-subtitle">These suggestions are waiting for your decision.</div></div>
+            <span class="refresh-note" id="refresh-note">Updates automatically</span>
+          </div>
+          <div class="queue-tools" aria-label="Queue filters">
+            <label class="queue-filter">Type
+              <select id="kind-filter">
+                <option value="all">All actions</option>
+                <option value="reply">Replies</option>
+                <option value="task">Tasks</option>
+                <option value="event">Events</option>
+              </select>
+            </label>
+            <label class="queue-filter">Priority
+              <select id="priority-filter">
+                <option value="all">All priorities</option>
+                <option value="high">High priority</option>
+                <option value="medium">Medium priority</option>
+                <option value="low">Low priority</option>
+              </select>
+            </label>
+            <span class="snooze-note" id="snooze-note"></span>
+            <button class="action-btn" id="skip-visible" type="button" disabled>Skip visible</button>
+          </div>
+          <div class="cards" id="pending-list" aria-live="polite"></div>
+        </section>
+
+        <section class="activity-section" id="activity-section">
+          <div class="section-heading">
+            <div><h2>Recent activity</h2><div class="section-subtitle">Completed work, including prior sessions.</div></div>
+          </div>
+          <div class="activity-list" id="activity-list"></div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script>
+    const pendingList = document.getElementById("pending-list");
+    const activityList = document.getElementById("activity-list");
+    const checkButton = document.getElementById("check-button");
+    const settingsCheckButton = document.getElementById("settings-check-button");
+    const navButtons = [...document.querySelectorAll("button[data-view]")];
+    const kindFilter = document.getElementById("kind-filter");
+    const priorityFilter = document.getElementById("priority-filter");
+    const skipVisibleButton = document.getElementById("skip-visible");
+    let pendingItems = [];
+    let currentView = "overview";
+    let toastTimer;
+
+    function element(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
+
+    function showToast(message) {
+      const toast = document.getElementById("toast");
+      toast.textContent = message;
+      toast.classList.add("visible");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove("visible"), 3200);
+    }
+
+    async function api(url, options = {}) {
+      const response = await fetch(url, {
+        ...options,
+        headers: { "Content-Type": "application/json", ...(options.headers || {}) }
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Request failed.");
+      return data;
+    }
+
+    function actionCard(item) {
+      const card = element("article", "approval-card");
+      const main = element("div", "card-main");
+      const meta = element("div", "card-meta");
+      meta.append(element("span", `tag ${item.kind}`, item.kind));
+      const urgency = element("span", `urgency ${item.urgency === "high" ? "high" : ""}`, `${item.urgency || "normal"} priority`);
+      meta.append(urgency);
+      main.append(meta);
+      main.append(element("h3", "card-title", item.title || item.subject || "Email action"));
+      main.append(element("div", "sender", `From ${item.sender || "unknown sender"} · ${item.subject || ""}`));
+      const emailDetails = element("div", "email-details");
+      const addEmailDetail = (label, value) => {
+        if (!value) return;
+        const detail = element("div", "email-detail");
+        detail.append(element("strong", "", label), document.createTextNode(value));
+        emailDetails.append(detail);
+      };
+      addEmailDetail("From", item.sender);
+      addEmailDetail("To", item.recipient || item.proposed_to);
+      addEmailDetail("Received", item.received_at ? new Date(item.received_at).toLocaleString() : "");
+      addEmailDetail("Attachments", (item.attachments || []).join(", "));
+      if (emailDetails.childElementCount) main.append(emailDetails);
+      main.append(element("div", "why-label", "Why suggested"));
+      main.append(element("p", "summary", item.summary || ""));
+      main.append(element("div", "proposed-label", item.kind === "reply" ? "Suggested reply" : "Proposed action"));
+      main.append(element("pre", "preview", item.preview || ""));
+      if (item.source_excerpt) {
+        const context = element("details", "email-context");
+        context.append(element("summary", "", "Read original email"));
+        context.append(element("pre", "preview", item.source_excerpt));
+        main.append(context);
+      }
+
+      let editor;
+      let readEdit;
+      if (item.kind === "reply") {
+        editor = element("textarea", "edit-area");
+        editor.value = item.preview || "";
+        editor.setAttribute("aria-label", "Edit suggested reply");
+        editor.placeholder = "Revise the suggested reply. The original stays above for comparison.";
+        main.append(editor);
+        readEdit = () => editor.value;
+      } else if (item.editable) {
+        editor = element("div", "edit-fields");
+        const fields = item.kind === "task"
+          ? [["title", "Task", "text"], ["due", "Due date", "date"], ["notes", "Notes", "textarea"]]
+          : [["title", "Event", "text"], ["start", "Start (ISO 8601)", "text"], ["end", "End (ISO 8601)", "text"], ["location", "Location", "text"], ["notes", "Notes", "textarea"]];
+        const controls = {};
+        fields.forEach(([name, label, type]) => {
+          const wrapper = element("label", `edit-field ${type === "textarea" || name === "title" ? "wide" : ""}`);
+          wrapper.append(element("span", "", label));
+          const control = type === "textarea" ? element("textarea") : element("input");
+          if (type !== "textarea") control.type = type;
+          const value = item.editable[name] || "";
+          control.value = value;
+          controls[name] = control;
+          wrapper.append(control);
+          editor.append(wrapper);
+        });
+        main.append(editor);
+        readEdit = () => Object.fromEntries(Object.entries(controls).map(([key, control]) => [key, control.value || null]));
+      }
+      card.append(main);
+
+      const actions = element("div", "card-actions");
+      if (editor) {
+        const edit = element("button", "action-btn", item.kind === "reply" ? "Edit draft" : "Edit suggestion");
+        edit.type = "button";
+        edit.addEventListener("click", () => {
+          editor.classList.toggle("visible");
+          edit.textContent = editor.classList.contains("visible") ? "Hide editor" : (item.kind === "reply" ? "Edit draft" : "Edit suggestion");
+          if (editor.classList.contains("visible")) {
+            const firstField = editor.matches("textarea, input") ? editor : editor.querySelector("input, textarea");
+            firstField?.focus();
+          }
+        });
+        actions.append(edit);
+      }
+      actions.append(element("span", "action-spacer"));
+      const snooze = element("button", "action-btn", "Snooze 4h");
+      snooze.type = "button";
+      snooze.addEventListener("click", () => snoozeItem(item, snooze));
+      actions.append(snooze);
+      const skip = element("button", "action-btn", "Skip");
+      skip.type = "button";
+      skip.addEventListener("click", () => decide(item, "skip", null, null, skip));
+      const approve = element("button", "action-btn approve", item.kind === "reply" ? "Approve reply" : "Approve");
+      approve.type = "button";
+      approve.addEventListener("click", () => {
+        const editing = editor && editor.classList.contains("visible");
+        decide(item, "approve", item.kind === "reply" && editing ? readEdit() : null,
+          item.kind !== "reply" && editing ? readEdit() : null, approve);
+      });
+      actions.append(skip, approve);
+      card.append(actions);
+      return card;
+    }
+
+    async function decide(item, decision, text, edit, button) {
+      button.disabled = true;
+      try {
+        await api(`/api/approvals/${encodeURIComponent(item.thread_id)}/${item.index}`, {
+          method: "POST",
+          body: JSON.stringify({ decision, text, edit })
+        });
+        showToast(decision === "approve" ? "Approved. The agent will carry out this action." : "Suggestion skipped.");
+        await refresh();
+      } catch (error) {
+        showToast(error.message);
+        button.disabled = false;
+        await refresh();
+      }
+    }
+
+    async function snoozeItem(item, button) {
+      button.disabled = true;
+      try {
+        await api(`/api/approvals/${encodeURIComponent(item.thread_id)}/${item.index}/snooze`, {
+          method: "POST", body: JSON.stringify({ hours: 4 })
+        });
+        showToast("Suggestion snoozed for four hours.");
+        await refresh();
+      } catch (error) {
+        showToast(error.message);
+        button.disabled = false;
+      }
+    }
+
+    function filteredPendingItems() {
+      return pendingItems.filter(item =>
+        (kindFilter.value === "all" || item.kind === kindFilter.value) &&
+        (priorityFilter.value === "all" || item.urgency === priorityFilter.value)
+      );
+    }
+
+    async function skipVisible() {
+      const items = filteredPendingItems();
+      if (!items.length || !confirm(`Skip ${items.length} visible suggestion(s)? This cannot be undone.`)) return;
+      skipVisibleButton.disabled = true;
+      let completed = 0;
+      try {
+        for (const item of items) {
+          await api(`/api/approvals/${encodeURIComponent(item.thread_id)}/${item.index}`, {
+            method: "POST", body: JSON.stringify({ decision: "skip", text: null, edit: null })
+          });
+          completed += 1;
+        }
+        showToast(`${completed} suggestion(s) skipped.`);
+      } catch (error) {
+        showToast(`${completed} suggestion(s) skipped. ${error.message}`);
+      } finally {
+        await refresh();
+      }
+    }
+
+    function renderPending(items) {
+      pendingList.replaceChildren();
+      const filteredItems = filteredPendingItems();
+      skipVisibleButton.disabled = !filteredItems.length;
+      if (!filteredItems.length) {
+        const empty = element("div", "empty-state");
+        empty.append(element("div", "empty-icon", "✓"));
+        empty.append(element("strong", "", items.length ? "Nothing matches these filters" : "You're all caught up"));
+        empty.append(element("p", "", items.length ? "Try a different type or priority." : "New suggestions from your inbox will appear here."));
+        pendingList.append(empty);
+        return;
+      }
+      const visibleItems = currentView === "overview" ? filteredItems.slice(0, 3) : filteredItems;
+      const groups = new Map();
+      visibleItems.forEach(item => groups.set(item.kind, [...(groups.get(item.kind) || []), item]));
+      groups.forEach((groupItems, kind) => {
+        const group = element("div", "queue-group");
+        group.append(element("div", "queue-group-title", `${kind}s · ${groupItems.length}`));
+        groupItems.forEach(item => group.append(actionCard(item)));
+        pendingList.append(group);
+      });
+    }
+
+    function renderActivity(items) {
+      activityList.replaceChildren();
+      if (!items.length) {
+        activityList.append(element("div", "section-subtitle", "Approved actions will show up here."));
+        return;
+      }
+      items.forEach(item => {
+        const row = element("div", "activity-card");
+        row.append(element("span", "activity-icon", "✓"));
+        const info = element("div", "activity-text");
+        info.append(element("div", "", item.text));
+        info.append(element("div", "activity-time", new Date(item.at).toLocaleString()));
+        row.append(info);
+        if (item.file) {
+          const link = element("a", "file-link", "Download .ics");
+          link.href = `/api/calendar/${encodeURIComponent(item.file)}`;
+          row.append(link);
+        }
+        activityList.append(row);
+      });
+    }
+
+    function formatDate(value) {
+      if (!value) return "Not yet";
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? "Not yet" : date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    }
+
+    function setView(view, updateHash = true) {
+      const views = ["overview", "review", "activity", "settings"];
+      currentView = views.includes(view) ? view : "overview";
+      const isOverview = currentView === "overview";
+      const isReview = currentView === "review";
+      document.getElementById("review-intro").hidden = !isReview;
+      document.getElementById("activity-intro").hidden = currentView !== "activity";
+      document.getElementById("settings-intro").hidden = currentView !== "settings";
+      document.getElementById("settings-section").hidden = currentView !== "settings";
+      document.querySelector(".welcome").hidden = !isOverview;
+      document.getElementById("stats-section").hidden = !isOverview;
+      document.getElementById("queue-section").hidden = !isOverview && !isReview;
+      document.getElementById("activity-section").hidden = isReview || currentView === "settings";
+      document.getElementById("crumb-current").textContent = currentView === "review" ? "Needs your review" : currentView === "activity" ? "Activity" : currentView === "settings" ? "Settings" : "Overview";
+      document.getElementById("queue-title").textContent = isReview ? "Approval queue" : "Needs your review";
+      document.getElementById("queue-subtitle").textContent = isReview ? "Suggestions awaiting a decision." : "These suggestions are waiting for your decision.";
+      navButtons.forEach(button => {
+        const selected = button.dataset.view === currentView;
+        button.classList.toggle("active", selected);
+        button.toggleAttribute("aria-current", selected);
+      });
+      renderPending(pendingItems);
+      if (updateHash) history.replaceState(null, "", `#${currentView}`);
+    }
+
+    async function refresh() {
+      try {
+        const data = await api("/api/dashboard");
+        pendingItems = data.pending;
+        renderPending(pendingItems);
+        renderActivity(data.activity);
+        document.getElementById("pending-count").textContent = data.pending.length;
+        document.getElementById("nav-review-count").textContent = data.pending.length;
+        document.getElementById("snooze-note").textContent = data.snoozed_count ? `${data.snoozed_count} snoozed` : "";
+        document.getElementById("calendar-name").textContent = data.status.calendar_backend;
+        document.getElementById("last-check").textContent = formatDate(data.status.last_poll);
+        document.getElementById("health-last-check").textContent = data.status.last_poll ? new Date(data.status.last_poll).toLocaleString() : "Not yet";
+        document.getElementById("health-poll-interval").textContent = `Every ${data.status.poll_seconds} seconds`;
+        document.getElementById("health-connection").textContent = data.status.last_error ? "Needs attention" : data.status.last_poll ? "Healthy" : "Waiting for check";
+        document.getElementById("health-mode").textContent = data.status.dry_run ? "Dry run" : "Live mode";
+        document.getElementById("health-calendar").textContent = data.status.calendar_backend;
+        const modePill = document.getElementById("dry-pill");
+        modePill.textContent = data.status.dry_run ? "DRY RUN" : "LIVE MODE";
+        modePill.style.color = data.status.dry_run ? "#9a6514" : "#a63f38";
+        modePill.classList.toggle("live", !data.status.dry_run);
+        document.getElementById("refresh-note").textContent = "Synced just now";
+        const banner = document.getElementById("error-banner");
+        if (data.status.last_error) {
+          banner.textContent = `The last inbox check failed (${data.status.last_error}). Check your connection and server logs.`;
+          banner.classList.add("visible");
+        } else {
+          banner.classList.remove("visible");
+        }
+      } catch (error) {
+        const banner = document.getElementById("error-banner");
+        banner.textContent = `Could not connect to Inbox Relay: ${error.message}`;
+        banner.classList.add("visible");
+      }
+    }
+
+    checkButton.addEventListener("click", async () => {
+      checkButton.disabled = true;
+      checkButton.innerHTML = "<span aria-hidden=\"true\">↻</span> Checking…";
+      try {
+        const result = await api("/api/check", { method: "POST", body: "{}" });
+        showToast(result.fetched ? `Inbox checked. ${result.pending_count} action(s) need review.` : "Inbox checked. No new mail.");
+        await refresh();
+      } catch (error) {
+        showToast(error.message);
+      } finally {
+        checkButton.disabled = false;
+        checkButton.innerHTML = "<span aria-hidden=\"true\">↻</span> Check inbox";
+      }
+    });
+
+    settingsCheckButton.addEventListener("click", async () => {
+      settingsCheckButton.disabled = true;
+      settingsCheckButton.textContent = "Testing connection…";
+      try {
+        const result = await api("/api/check", { method: "POST", body: "{}" });
+        showToast(result.fetched ? `Connection healthy. ${result.pending_count} action(s) need review.` : "Connection healthy. No new mail.");
+        await refresh();
+      } catch (error) {
+        showToast(error.message);
+      } finally {
+        settingsCheckButton.disabled = false;
+        settingsCheckButton.textContent = "Test inbox connection";
+      }
+    });
+    kindFilter.addEventListener("change", () => renderPending(pendingItems));
+    priorityFilter.addEventListener("change", () => renderPending(pendingItems));
+    skipVisibleButton.addEventListener("click", skipVisible);
+    navButtons.forEach(button => button.addEventListener("click", () => setView(button.dataset.view)));
+    window.addEventListener("hashchange", () => setView(location.hash.slice(1), false));
+    setView(location.hash.slice(1), false);
+    refresh();
+    setInterval(refresh, 15000);
+  </script>
+</body>
+</html>

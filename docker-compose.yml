@@ -1,0 +1,24 @@
+services:
+  agent:
+    build: .
+    env_file: .env
+    environment:
+      DATA_DIR: /app/data          # overrides .env so paths match the container
+      WEB_HOST: 0.0.0.0
+      WEB_PORT: 8000
+    volumes:
+      - ./data:/app/data           # chown 1000:1000 ./data (see README)
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8000}:8000"
+    restart: unless-stopped        # outbound connections only: no ports to open
+
+  # Optional local CalDAV server:  docker compose --profile radicale up -d --build
+  radicale:
+    profiles: ["radicale"]
+    build: ./radicale
+    volumes:
+      - ./radicale/config:/config:ro
+      - ./radicale/data:/data
+    ports:
+      - "127.0.0.1:5232:5232"      # reachable from this machine only
+    restart: unless-stopped

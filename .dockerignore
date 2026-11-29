@@ -1,0 +1,6 @@
+.env
+data/
+radicale/data/
+.venv/
+__pycache__/
+*.zip

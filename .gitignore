@@ -1,0 +1,30 @@
+# Secrets and machine-specific configuration
+.env
+.env.local
+.env.*.local
+
+# Local runtime state: mail-processing databases, OAuth tokens, generated tasks, and calendar files
+data/
+radicale/data/
+
+# Python environments, build output, and caches
+.venv/
+venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local editor and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
