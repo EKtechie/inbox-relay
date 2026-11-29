@@ -30,16 +30,52 @@ class ApprovalDecision(BaseModel):
     decision: Literal["approve", "skip"]
     text: str | None = None
     edit: dict[str, str | None] | None = None
+    calendar_target: str | None = None
 
 
 class SnoozeApproval(BaseModel):
     hours: Literal[4, 24, 72] = 4
 
 
+class ReplyTemplate(BaseModel):
+    name: str
+    body: str
+    tone: Literal["concise", "formal", "friendly"] = "friendly"
+
+
+class ReplyTone(BaseModel):
+    tone: Literal["concise", "formal", "friendly"]
+
+
 _EDITABLE_FIELDS = {
     "task": {"title", "due", "notes"},
     "event": {"title", "start", "end", "location", "notes"},
 }
+
+
+def _calendar_choices() -> list[dict[str, str | None]]:
+    """Return the explicitly configured, safe event destinations for the approval UI."""
+    choices = [{"key": "default", "label": "Default calendar", "backend": settings.calendar_backend, "id": None}]
+    for index, raw in enumerate(settings.calendar_choices.split(","), start=1):
+        parts = [part.strip() for part in raw.split(":", 2)]
+        if len(parts) < 2 or not parts[0] or parts[1].lower() not in {"google", "caldav", "ics"}:
+            continue
+        choices.append(
+            {
+                "key": f"choice-{index}",
+                "label": parts[0],
+                "backend": parts[1].lower(),
+                "id": parts[2] if len(parts) == 3 and parts[2] else None,
+            }
+        )
+    return choices
+
+
+def _calendar_choice(key: str) -> dict[str, str | None]:
+    for choice in _calendar_choices():
+        if choice["key"] == key:
+            return choice
+    raise HTTPException(status_code=422, detail="Invalid calendar destination.")
 
 
 def _validate_edit(kind: str, edit: dict[str, str | None]) -> dict[str, str | None]:
@@ -66,6 +102,9 @@ def _validate_edit(kind: str, edit: dict[str, str | None]) -> dict[str, str | No
             raise HTTPException(status_code=422, detail="Event dates must use ISO 8601 format.") from exc
         if end <= start:
             raise HTTPException(status_code=422, detail="Event end must be after its start.")
+        recurrence = cleaned.get("recurrence")
+        if recurrence and not re.fullmatch(r"FREQ=(DAILY|WEEKLY|MONTHLY|YEARLY)(;[A-Z]+=[A-Z0-9,+=-]+)*", recurrence):
+            raise HTTPException(status_code=422, detail="Recurrence must be a valid simple RRULE.")
     return cleaned
 
 
@@ -77,7 +116,12 @@ async def _pending(app: FastAPI, thread_id: str) -> dict | None:
     state = await app.state.graph.aget_state(_cfg(thread_id))
     for task in state.tasks:
         for interrupt in task.interrupts:
-            return interrupt.value
+            item = dict(interrupt.value)
+            if item.get("kind") == "event":
+                item["calendar_choices"] = [
+                    {"key": c["key"], "label": c["label"]} for c in _calendar_choices()
+                ]
+            return item
     return None
 
 
@@ -106,9 +150,10 @@ async def _discover_pending(app: FastAPI) -> None:
     log.info("restored %d pending approvals", len(app.state.pending_threads))
 
 
-def _record_activity(app: FastAPI, text: str, file_path: str | None = None) -> None:
+def _record_activity(app: FastAPI, text: str, file_path: str | None = None, **metadata) -> None:
     entry = store.record_activity(
-        text, datetime.now(timezone.utc).isoformat(), Path(file_path).name if file_path else None
+        text, datetime.now(timezone.utc).isoformat(), Path(file_path).name if file_path else None,
+        **metadata,
     )
     app.state.activity.insert(0, entry)
     del app.state.activity[50:]
@@ -121,7 +166,10 @@ async def _drive(app: FastAPI, payload: dict, thread_id: str) -> None:
     else:
         app.state.pending_threads.discard(thread_id)
     for item in (result or {}).get("results", []):
-        _record_activity(app, item["text"], item.get("file"))
+        _record_activity(
+            app, item["text"], item.get("file"), action_kind=item.get("kind"),
+            subject=item.get("subject"), sender=item.get("sender"), status=item.get("status", "completed"),
+        )
 
 
 async def _poll_inbox(app: FastAPI) -> dict:
@@ -252,6 +300,45 @@ async def dashboard_data(request: Request):
         }
 
 
+@app.get("/api/activity")
+async def activity_search(
+    q: str = "", kind: Literal["", "reply", "task", "event"] = "",
+    status: Literal["", "completed", "skipped", "failed"] = "", sender: str = "",
+    date_from: str = "", date_to: str = "",
+):
+    if date_to:
+        try:
+            date_to = (date.fromisoformat(date_to) + timedelta(days=1)).isoformat()
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="End date must use YYYY-MM-DD.") from exc
+    return {"activity": store.search_activity(q, kind, status, sender, date_from, date_to)}
+
+
+@app.get("/api/reply-templates")
+async def reply_templates():
+    return {"templates": store.list_reply_templates(), "tone": store.get_preference("reply_tone", "friendly")}
+
+
+@app.put("/api/reply-templates")
+async def save_reply_template(body: ReplyTemplate):
+    name, text = body.name.strip(), body.body.strip()
+    if not name or len(name) > 80 or not text or len(text) > 4000:
+        raise HTTPException(status_code=422, detail="Template name and body are required (80 / 4,000 character limits).")
+    return store.save_reply_template(name, text, body.tone, datetime.now(timezone.utc).isoformat())
+
+
+@app.delete("/api/reply-templates/{template_id}")
+async def delete_reply_template(template_id: int = ApiPath(ge=1)):
+    store.delete_reply_template(template_id)
+    return {"ok": True}
+
+
+@app.put("/api/reply-tone")
+async def set_reply_tone(body: ReplyTone):
+    store.set_preference("reply_tone", body.tone)
+    return {"ok": True, "tone": body.tone}
+
+
 @app.post("/api/check")
 async def check_inbox(request: Request):
     async with request.app.state.poll_lock:
@@ -292,6 +379,12 @@ async def decide(
             resume["text"] = body.text
         if body.edit is not None:
             resume["edit"] = _validate_edit(pending["kind"], body.edit)
+        if body.calendar_target is not None:
+            if pending["kind"] != "event" or body.decision != "approve":
+                raise HTTPException(status_code=422, detail="Calendar selection is only available for approved events.")
+            choice = _calendar_choice(body.calendar_target)
+            resume.setdefault("edit", {})["calendar_backend"] = choice["backend"]
+            resume["edit"]["calendar_id"] = choice["id"]
         try:
             await _drive(request.app, Command(resume=resume), thread_id)
         except Exception as exc:

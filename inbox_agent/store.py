@@ -26,7 +26,11 @@ _conn.executescript(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         text TEXT NOT NULL,
         happened_at TEXT NOT NULL,
-        file TEXT
+        file TEXT,
+        action_kind TEXT,
+        subject TEXT,
+        sender TEXT,
+        status TEXT NOT NULL DEFAULT 'completed'
     );
     CREATE INDEX IF NOT EXISTS activity_log_happened_at_idx ON activity_log(happened_at DESC);
     CREATE TABLE IF NOT EXISTS approval_snoozes (
@@ -42,8 +46,31 @@ _conn.executescript(
         text TEXT NOT NULL,
         PRIMARY KEY(thread_id, approval_index)
     );
+    CREATE TABLE IF NOT EXISTS reply_templates (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL UNIQUE,
+        body TEXT NOT NULL,
+        tone TEXT NOT NULL DEFAULT 'friendly',
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS preferences (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
     """
 )
+_conn.commit()
+
+# Existing installations predate searchable activity metadata.
+_ACTIVITY_COLUMNS = {row[1] for row in _conn.execute("PRAGMA table_info(activity_log)")}
+for _name, _definition in {
+    "action_kind": "TEXT",
+    "subject": "TEXT",
+    "sender": "TEXT",
+    "status": "TEXT NOT NULL DEFAULT 'completed'",
+}.items():
+    if _name not in _ACTIVITY_COLUMNS:
+        _conn.execute(f"ALTER TABLE activity_log ADD COLUMN {_name} {_definition}")
 _conn.commit()
 
 _RETRY_BASE_SECONDS = 60
@@ -140,15 +167,28 @@ def lookup_message(msg_id: int):
     return (row[0], row[1]) if row else None
 
 
-def record_activity(text: str, happened_at: str, file_path: str | None = None) -> dict:
+def record_activity(
+    text: str,
+    happened_at: str,
+    file_path: str | None = None,
+    *,
+    action_kind: str | None = None,
+    subject: str | None = None,
+    sender: str | None = None,
+    status: str = "completed",
+) -> dict:
     """Persist one user-visible action record and return its dashboard shape."""
-    entry = {"text": text, "at": happened_at}
+    entry = {
+        "text": text, "at": happened_at, "kind": action_kind,
+        "subject": subject, "sender": sender, "status": status,
+    }
     if file_path:
         entry["file"] = file_path
     with _lock, _conn:
         _conn.execute(
-            "INSERT INTO activity_log(text, happened_at, file) VALUES (?, ?, ?)",
-            (text, happened_at, file_path),
+            """INSERT INTO activity_log(text, happened_at, file, action_kind, subject, sender, status)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (text, happened_at, file_path, action_kind, subject, sender, status),
         )
         _conn.execute(
             "DELETE FROM activity_log WHERE id NOT IN ("
@@ -161,13 +201,95 @@ def recent_activity(limit: int = 50) -> list[dict]:
     """Return newest dashboard activity first, including entries from prior runs."""
     with _lock:
         rows = _conn.execute(
-            "SELECT text, happened_at, file FROM activity_log ORDER BY id DESC LIMIT ?",
+            """SELECT text, happened_at, file, action_kind, subject, sender, status
+               FROM activity_log ORDER BY id DESC LIMIT ?""",
             (limit,),
         ).fetchall()
     return [
-        {"text": text, "at": happened_at, **({"file": file_path} if file_path else {})}
-        for text, happened_at, file_path in rows
+        {
+            "text": text, "at": happened_at, "kind": kind, "subject": subject,
+            "sender": sender, "status": status,
+            **({"file": file_path} if file_path else {}),
+        }
+        for text, happened_at, file_path, kind, subject, sender, status in rows
     ]
+
+
+def search_activity(
+    query: str = "", kind: str = "", status: str = "", sender: str = "",
+    date_from: str = "", date_to: str = "", limit: int = 200,
+) -> list[dict]:
+    """Search persisted activity using only bound parameters."""
+    clauses, values = [], []
+    if query:
+        clauses.append("(text LIKE ? OR subject LIKE ? OR sender LIKE ?)")
+        values.extend([f"%{query}%"] * 3)
+    if kind:
+        clauses.append("action_kind = ?")
+        values.append(kind)
+    if status:
+        clauses.append("status = ?")
+        values.append(status)
+    if sender:
+        clauses.append("sender LIKE ?")
+        values.append(f"%{sender}%")
+    if date_from:
+        clauses.append("happened_at >= ?")
+        values.append(date_from)
+    if date_to:
+        clauses.append("happened_at < ?")
+        values.append(date_to)
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    with _lock:
+        rows = _conn.execute(
+            "SELECT text, happened_at, file, action_kind, subject, sender, status FROM activity_log"
+            + where + " ORDER BY id DESC LIMIT ?",
+            (*values, min(max(limit, 1), 200)),
+        ).fetchall()
+    return [
+        {"text": text, "at": happened_at, "kind": row_kind, "subject": row_subject,
+         "sender": row_sender, "status": row_status,
+         **({"file": file_path} if file_path else {})}
+        for text, happened_at, file_path, row_kind, row_subject, row_sender, row_status in rows
+    ]
+
+
+def list_reply_templates() -> list[dict]:
+    with _lock:
+        rows = _conn.execute(
+            "SELECT id, name, body, tone FROM reply_templates ORDER BY name COLLATE NOCASE"
+        ).fetchall()
+    return [{"id": row_id, "name": name, "body": body, "tone": tone} for row_id, name, body, tone in rows]
+
+
+def save_reply_template(name: str, body: str, tone: str, created_at: str) -> dict:
+    with _lock, _conn:
+        _conn.execute(
+            """INSERT INTO reply_templates(name, body, tone, created_at) VALUES (?, ?, ?, ?)
+               ON CONFLICT(name) DO UPDATE SET body=excluded.body, tone=excluded.tone""",
+            (name, body, tone, created_at),
+        )
+        row = _conn.execute("SELECT id, name, body, tone FROM reply_templates WHERE name=?", (name,)).fetchone()
+    return {"id": row[0], "name": row[1], "body": row[2], "tone": row[3]}
+
+
+def delete_reply_template(template_id: int) -> None:
+    with _lock, _conn:
+        _conn.execute("DELETE FROM reply_templates WHERE id=?", (template_id,))
+
+
+def get_preference(key: str, default: str = "") -> str:
+    with _lock:
+        row = _conn.execute("SELECT value FROM preferences WHERE key=?", (key,)).fetchone()
+    return row[0] if row else default
+
+
+def set_preference(key: str, value: str) -> None:
+    with _lock, _conn:
+        _conn.execute(
+            "INSERT INTO preferences(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (key, value),
+        )
 
 
 def snooze_approval(thread_id: str, approval_index: int, until_at: float) -> None:

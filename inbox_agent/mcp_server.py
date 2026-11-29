@@ -24,9 +24,14 @@ def add_calendar_event(
     end: str | None = None,
     location: str | None = None,
     notes: str | None = None,
+    recurrence: str | None = None,
+    calendar_backend: str | None = None,
+    calendar_id: str | None = None,
 ) -> str:
     """Create a calendar event (falls back to an .ics file). start/end are ISO 8601."""
-    return tools_impl.add_calendar_event(title, start, end, location, notes)
+    return tools_impl.add_calendar_event(
+        title, start, end, location, notes, recurrence, calendar_backend, calendar_id
+    )
 
 
 @mcp.tool()

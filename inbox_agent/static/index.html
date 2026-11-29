@@ -170,6 +170,14 @@
     .empty-state p { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
     .activity-section { margin-top: 42px; }
     .activity-list { display: grid; gap: 9px; }
+    .activity-tools, .template-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+    .activity-tools input, .activity-tools select, .template-tools input, .template-tools select, .template-tools textarea {
+      min-height: 32px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: white; color: var(--ink); font: inherit;
+    }
+    .template-tools textarea { width: 100%; min-height: 76px; resize: vertical; }
+    .template-list { display: grid; gap: 7px; margin-top: 12px; }
+    .template-row { display: flex; align-items: center; gap: 8px; padding: 8px; border: 1px solid #edf0ec; border-radius: 6px; font-size: 11px; }
+    .template-row span { flex: 1; color: var(--muted); }
     .activity-card { display: flex; align-items: center; gap: 12px; padding: 13px 15px; box-shadow: none; }
     .activity-icon { display: grid; place-items: center; flex: 0 0 30px; height: 30px; border-radius: 8px; background: var(--green-pale); color: var(--green); }
     .activity-text { flex: 1; min-width: 0; color: #48554e; font-size: 11px; }
@@ -273,6 +281,20 @@
             <button class="primary-btn" id="settings-check-button" type="button">Test inbox connection</button>
           </article>
           <article class="settings-card">
+            <h2>Reply style and templates</h2>
+            <p>Choose the default drafting tone and save reusable reply text. Templates are always editable before approval.</p>
+            <div class="template-tools" style="margin-top:16px">
+              <label class="queue-filter">Default tone
+                <select id="default-tone"><option value="friendly">Friendly</option><option value="concise">Concise</option><option value="formal">Formal</option></select>
+              </label>
+              <input id="template-name" maxlength="80" placeholder="Template name">
+              <select id="template-tone"><option value="friendly">Friendly</option><option value="concise">Concise</option><option value="formal">Formal</option></select>
+              <textarea id="template-body" maxlength="4000" placeholder="Template text. You can use [placeholders] for details to fill in."></textarea>
+              <button class="action-btn" id="save-template" type="button">Save template</button>
+            </div>
+            <div class="template-list" id="template-list"></div>
+          </article>
+          <article class="settings-card">
             <h2>Safety configuration</h2>
             <p>Runtime settings are managed through your local environment file.</p>
             <div class="settings-list">
@@ -323,6 +345,14 @@
           <div class="section-heading">
             <div><h2>Recent activity</h2><div class="section-subtitle">Completed work, including prior sessions.</div></div>
           </div>
+          <div class="activity-tools" aria-label="Activity filters">
+            <input id="activity-query" type="search" placeholder="Search subject, sender, or action">
+            <select id="activity-kind"><option value="">All types</option><option value="reply">Replies</option><option value="task">Tasks</option><option value="event">Events</option></select>
+            <select id="activity-status"><option value="">All results</option><option value="completed">Completed</option><option value="skipped">Skipped</option><option value="failed">Failed</option></select>
+            <input id="activity-sender" placeholder="Sender">
+            <input id="activity-from" type="date" title="From date">
+            <input id="activity-to" type="date" title="To date">
+          </div>
           <div class="activity-list" id="activity-list"></div>
         </section>
       </div>
@@ -338,9 +368,18 @@
     const kindFilter = document.getElementById("kind-filter");
     const priorityFilter = document.getElementById("priority-filter");
     const skipVisibleButton = document.getElementById("skip-visible");
+    const activityQuery = document.getElementById("activity-query");
+    const activityKind = document.getElementById("activity-kind");
+    const activityStatus = document.getElementById("activity-status");
+    const activitySender = document.getElementById("activity-sender");
+    const activityFrom = document.getElementById("activity-from");
+    const activityTo = document.getElementById("activity-to");
+    const defaultTone = document.getElementById("default-tone");
+    const templateList = document.getElementById("template-list");
     let pendingItems = [];
     let currentView = "overview";
     let toastTimer;
+    let replyTemplates = [];
 
     function element(tag, className, text) {
       const node = document.createElement(tag);
@@ -413,7 +452,7 @@
         editor = element("div", "edit-fields");
         const fields = item.kind === "task"
           ? [["title", "Task", "text"], ["due", "Due date", "date"], ["notes", "Notes", "textarea"]]
-          : [["title", "Event", "text"], ["start", "Start (ISO 8601)", "text"], ["end", "End (ISO 8601)", "text"], ["location", "Location", "text"], ["notes", "Notes", "textarea"]];
+          : [["title", "Event", "text"], ["start", "Start (ISO 8601)", "text"], ["end", "End (ISO 8601)", "text"], ["location", "Location", "text"], ["recurrence", "Recurrence (RRULE)", "text"], ["notes", "Notes", "textarea"]];
         const controls = {};
         fields.forEach(([name, label, type]) => {
           const wrapper = element("label", `edit-field ${type === "textarea" || name === "title" ? "wide" : ""}`);
@@ -428,6 +467,54 @@
         });
         main.append(editor);
         readEdit = () => Object.fromEntries(Object.entries(controls).map(([key, control]) => [key, control.value || null]));
+      }
+      let calendarTarget = null;
+      if (item.kind === "event" && item.calendar_choices?.length) {
+        const destination = element("label", "edit-field wide");
+        destination.append(element("span", "", "Calendar"));
+        const select = element("select");
+        item.calendar_choices.forEach(choice => {
+          const option = element("option", "", choice.label);
+          option.value = choice.key;
+          select.append(option);
+        });
+        calendarTarget = () => select.value;
+        editor?.append(destination);
+        destination.append(select);
+      }
+      if (item.kind === "reply" && editor) {
+        const templateBar = element("div", "template-tools");
+        const select = element("select");
+        select.append(element("option", "", "Apply saved template…"));
+        select.options[0].value = "";
+        replyTemplates.forEach(template => {
+          const option = element("option", "", `${template.name} (${template.tone})`);
+          option.value = String(template.id);
+          select.append(option);
+        });
+        select.addEventListener("change", () => {
+          const template = replyTemplates.find(value => String(value.id) === select.value);
+          if (template) editor.value = template.body;
+        });
+        templateBar.append(select);
+        main.append(templateBar);
+        if (item.available_slots?.length) {
+          const slots = element("div", "template-tools");
+          slots.append(element("span", "section-subtitle", "Suggested free times (click to use in the draft):"));
+          item.available_slots.forEach(slot => {
+            const start = new Date(slot.start);
+            const finish = new Date(slot.end);
+            const label = `${start.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}, ${start.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}–${finish.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+            const option = element("button", "action-btn", label);
+            option.type = "button";
+            option.addEventListener("click", () => {
+              editor.value = `Thanks for the message. I am available on ${label}. Please let me know if that works.`;
+              editor.classList.add("visible");
+            });
+            slots.append(option);
+          });
+          main.append(slots);
+        }
       }
       card.append(main);
 
@@ -458,19 +545,19 @@
       approve.addEventListener("click", () => {
         const editing = editor && editor.classList.contains("visible");
         decide(item, "approve", item.kind === "reply" && editing ? readEdit() : null,
-          item.kind !== "reply" && editing ? readEdit() : null, approve);
+          item.kind !== "reply" && editing ? readEdit() : null, approve, calendarTarget ? calendarTarget() : null);
       });
       actions.append(skip, approve);
       card.append(actions);
       return card;
     }
 
-    async function decide(item, decision, text, edit, button) {
+    async function decide(item, decision, text, edit, button, calendarTarget = null) {
       button.disabled = true;
       try {
         await api(`/api/approvals/${encodeURIComponent(item.thread_id)}/${item.index}`, {
           method: "POST",
-          body: JSON.stringify({ decision, text, edit })
+          body: JSON.stringify({ decision, text, edit, calendar_target: calendarTarget })
         });
         showToast(decision === "approve" ? "Approved. The agent will carry out this action." : "Suggestion skipped.");
         await refresh();
@@ -556,6 +643,8 @@
         row.append(element("span", "activity-icon", "✓"));
         const info = element("div", "activity-text");
         info.append(element("div", "", item.text));
+        const detail = [item.kind, item.subject, item.sender, item.status].filter(Boolean).join(" · ");
+        if (detail) info.append(element("div", "activity-time", detail));
         info.append(element("div", "activity-time", new Date(item.at).toLocaleString()));
         row.append(info);
         if (item.file) {
@@ -565,6 +654,49 @@
         }
         activityList.append(row);
       });
+    }
+
+    async function searchActivity() {
+      const params = new URLSearchParams();
+      const filters = {
+        q: activityQuery.value.trim(), kind: activityKind.value, status: activityStatus.value,
+        sender: activitySender.value.trim(), date_from: activityFrom.value, date_to: activityTo.value,
+      };
+      Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value); });
+      try {
+        const data = await api(`/api/activity?${params}`);
+        const hasActivityFilters = [activityQuery, activityKind, activityStatus, activitySender, activityFrom, activityTo]
+          .some(control => control.value);
+        if (hasActivityFilters) searchActivity(); else renderActivity(data.activity);
+      } catch (error) { showToast(error.message); }
+    }
+
+    function renderTemplates() {
+      templateList.replaceChildren();
+      if (!replyTemplates.length) {
+        templateList.append(element("div", "section-subtitle", "No saved templates yet."));
+        return;
+      }
+      replyTemplates.forEach(template => {
+        const row = element("div", "template-row");
+        row.append(element("strong", "", template.name));
+        row.append(element("span", "", template.tone));
+        const remove = element("button", "action-btn", "Delete");
+        remove.type = "button";
+        remove.addEventListener("click", async () => {
+          await api(`/api/reply-templates/${template.id}`, { method: "DELETE" });
+          await loadTemplates();
+        });
+        row.append(remove);
+        templateList.append(row);
+      });
+    }
+
+    async function loadTemplates() {
+      const data = await api("/api/reply-templates");
+      replyTemplates = data.templates;
+      defaultTone.value = data.tone;
+      renderTemplates();
     }
 
     function formatDate(value) {
@@ -665,9 +797,29 @@
     kindFilter.addEventListener("change", () => renderPending(pendingItems));
     priorityFilter.addEventListener("change", () => renderPending(pendingItems));
     skipVisibleButton.addEventListener("click", skipVisible);
+    [activityQuery, activityKind, activityStatus, activitySender, activityFrom, activityTo].forEach(control => {
+      control.addEventListener(control === activityQuery || control === activitySender ? "input" : "change", searchActivity);
+    });
+    defaultTone.addEventListener("change", async () => {
+      await api("/api/reply-tone", { method: "PUT", body: JSON.stringify({ tone: defaultTone.value }) });
+      showToast("Default reply tone saved.");
+    });
+    document.getElementById("save-template").addEventListener("click", async () => {
+      const name = document.getElementById("template-name");
+      const body = document.getElementById("template-body");
+      const tone = document.getElementById("template-tone");
+      try {
+        await api("/api/reply-templates", { method: "PUT", body: JSON.stringify({ name: name.value, body: body.value, tone: tone.value }) });
+        name.value = ""; body.value = "";
+        await loadTemplates();
+        await refresh();
+        showToast("Reply template saved.");
+      } catch (error) { showToast(error.message); }
+    });
     navButtons.forEach(button => button.addEventListener("click", () => setView(button.dataset.view)));
     window.addEventListener("hashchange", () => setView(location.hash.slice(1), false));
     setView(location.hash.slice(1), false);
+    loadTemplates().catch(error => showToast(error.message));
     refresh();
     setInterval(refresh, 15000);
   </script>

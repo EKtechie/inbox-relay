@@ -19,6 +19,9 @@ def _gdt(s: str) -> datetime:
 class GoogleBackend:
     name = "google"
 
+    def __init__(self, calendar_id: str | None = None):
+        self.calendar_id = calendar_id or settings.google_cal_id
+
     def _service(self):
         from google.auth.transport.requests import Request
         from google.oauth2.credentials import Credentials
@@ -36,7 +39,7 @@ class GoogleBackend:
             token.write_text(creds.to_json())
         return build("calendar", "v3", credentials=creds, cache_discovery=False)
 
-    def add_event(self, title, start: datetime, end: datetime, location=None, notes=None):
+    def add_event(self, title, start: datetime, end: datetime, location=None, notes=None, recurrence=None):
         tz = settings.timezone
         body = {
             "summary": title,
@@ -47,7 +50,9 @@ class GoogleBackend:
             body["location"] = location
         if notes:
             body["description"] = notes
-        self._service().events().insert(calendarId=settings.google_cal_id, body=body).execute()
+        if recurrence:
+            body["recurrence"] = [f"RRULE:{recurrence}"]
+        self._service().events().insert(calendarId=self.calendar_id, body=body).execute()
         return None
 
     def busy(self, start: datetime, end: datetime) -> list[Busy] | None:
@@ -55,7 +60,7 @@ class GoogleBackend:
             self._service()
             .events()
             .list(
-                calendarId=settings.google_cal_id,
+                calendarId=self.calendar_id,
                 timeMin=start.astimezone(local_tz()).isoformat(),
                 timeMax=end.astimezone(local_tz()).isoformat(),
                 singleEvents=True,

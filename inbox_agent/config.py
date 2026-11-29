@@ -39,6 +39,9 @@ class Settings:
 
     # calendar
     calendar_backend: str = os.getenv("CALENDAR_BACKEND", "ics")
+    # Comma-separated labels shown on event approval cards, for example:
+    # CALENDAR_CHOICES="Personal:google:primary,Work:google:work@example.com,File:ics"
+    calendar_choices: str = os.getenv("CALENDAR_CHOICES", "")
     busy_lookahead_days: int = int(os.getenv("BUSY_LOOKAHEAD_DAYS", "14"))
     caldav_url: str = os.getenv("CALDAV_URL", "")
     caldav_user: str = os.getenv("CALDAV_USER", "")

@@ -65,7 +65,7 @@ def _esc(s: str) -> str:
     return s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
 
 
-def build_ics(title, start: datetime, end: datetime, location=None, notes=None) -> str:
+def build_ics(title, start: datetime, end: datetime, location=None, notes=None, recurrence=None) -> str:
     fmt = "%Y%m%dT%H%M%SZ"
     utc = timezone.utc
     lines = [
@@ -83,6 +83,8 @@ def build_ics(title, start: datetime, end: datetime, location=None, notes=None) 
         lines.append(f"LOCATION:{_esc(location)}")
     if notes:
         lines.append(f"DESCRIPTION:{_esc(notes)}")
+    if recurrence:
+        lines.append(f"RRULE:{recurrence}")
     lines += ["END:VEVENT", "END:VCALENDAR"]
     return "\r\n".join(lines) + "\r\n"
 

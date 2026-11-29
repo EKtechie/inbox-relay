@@ -22,22 +22,25 @@ def add_calendar_event(
     end: str | None = None,
     location: str | None = None,
     notes: str | None = None,
+    recurrence: str | None = None,
+    calendar_backend: str | None = None,
+    calendar_id: str | None = None,
 ) -> str:
     s = parse_dt(start)
     e = parse_dt(end) if end else default_end(s)
-    backend = get_backend()
+    backend = get_backend(calendar_backend, calendar_id)
     err = None
     if backend.name != "ics":
         try:
-            backend.add_event(title, s, e, location, notes)
+            backend.add_event(title, s, e, location, notes, recurrence)
             out = {"ok": True, "backend": backend.name}
             if settings.send_ics_copy:
-                out["path"] = IcsBackend().add_event(title, s, e, location, notes)
+                out["path"] = IcsBackend().add_event(title, s, e, location, notes, recurrence)
                 out["ics_copy"] = True
             return json.dumps(out)
         except Exception as ex:  # never lose an approved event
             err = f"{type(ex).__name__}: {ex}"
-    path = IcsBackend().add_event(title, s, e, location, notes)
+    path = IcsBackend().add_event(title, s, e, location, notes, recurrence)
     out = {"ok": True, "backend": "ics", "path": path}
     if err:
         out["fallback_error"] = err

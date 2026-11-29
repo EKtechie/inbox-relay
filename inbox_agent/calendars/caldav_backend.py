@@ -11,6 +11,9 @@ from .base import Busy, as_aware, build_ics
 class CalDavBackend:
     name = "caldav"
 
+    def __init__(self, calendar_name: str | None = None):
+        self.calendar_name = calendar_name
+
     def _calendar(self):
         import caldav  # imported lazily so ics-only installs don't need it
 
@@ -21,16 +24,17 @@ class CalDavBackend:
         )
         principal = client.principal()
         cals = principal.calendars()
-        wanted = settings.caldav_calendar.strip().lower()
+        name = self.calendar_name or settings.caldav_calendar
+        wanted = name.strip().lower()
         if wanted:
             for c in cals:
                 if (c.name or "").strip().lower() == wanted:
                     return c
-            return principal.make_calendar(name=settings.caldav_calendar)
+            return principal.make_calendar(name=name)
         return cals[0] if cals else principal.make_calendar(name="Inbox Relay")
 
-    def add_event(self, title, start: datetime, end: datetime, location=None, notes=None):
-        self._calendar().save_event(build_ics(title, start, end, location, notes))
+    def add_event(self, title, start: datetime, end: datetime, location=None, notes=None, recurrence=None):
+        self._calendar().save_event(build_ics(title, start, end, location, notes, recurrence))
         return None
 
     def busy(self, start: datetime, end: datetime) -> list[Busy] | None:

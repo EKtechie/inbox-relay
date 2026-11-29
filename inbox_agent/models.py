@@ -39,6 +39,9 @@ class EventItem(BaseModel):
     end: Optional[str] = Field(default=None, description="ISO 8601 datetime or null")
     location: Optional[str] = None
     notes: Optional[str] = None
+    recurrence: Optional[str] = Field(
+        default=None, description="Optional iCalendar RRULE, for example FREQ=WEEKLY;COUNT=8"
+    )
 
 
 class Extraction(BaseModel):
