@@ -1,0 +1,46 @@
+# Production stack for one always-on VM. It intentionally does not publish the
+# agent or Next ports: Caddy is the only service exposed to the internet.
+services:
+  agent:
+    build: .
+    env_file: .env
+    environment:
+      DATA_DIR: /app/data
+      WEB_HOST: 0.0.0.0
+      WEB_PORT: 8000
+      WEB_TRUSTED_HOSTS: agent
+      WEB_TRUSTED_ORIGINS: https://${DOMAIN:?Set DOMAIN in .env}
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./web
+      args:
+        INBOX_RELAY_API_URL: http://agent:8000
+    depends_on:
+      - agent
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    depends_on:
+      - web
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL in .env}
+      DASHBOARD_USER: ${DASHBOARD_USER:?Set DASHBOARD_USER in .env}
+      DASHBOARD_PASSWORD_HASH: ${DASHBOARD_PASSWORD_HASH:?Set DASHBOARD_PASSWORD_HASH in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

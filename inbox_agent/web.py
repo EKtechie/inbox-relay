@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import re
 import uuid
 from contextlib import asynccontextmanager
@@ -23,6 +24,14 @@ from .imap_client import fetch_unseen
 log = logging.getLogger(__name__)
 _THREAD_ID = re.compile(r"^[0-9a-f]{12}$")
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+_TRUSTED_HOSTS = _LOCAL_HOSTS | {
+    value.strip().lower() for value in os.getenv("WEB_TRUSTED_HOSTS", "").split(",") if value.strip()
+}
+_TRUSTED_ORIGINS = {"http://localhost:3000", "http://127.0.0.1:3000", "http://[::1]:3000"} | {
+    value.strip().rstrip("/").lower()
+    for value in os.getenv("WEB_TRUSTED_ORIGINS", "").split(",")
+    if value.strip()
+}
 _UI = Path(__file__).parent / "static" / "index.html"
 
 
@@ -256,14 +265,18 @@ app = FastAPI(title="Inbox Relay", docs_url=None, redoc_url=None, lifespan=lifes
 @app.middleware("http")
 async def local_only(request: Request, call_next):
     hostname = (request.url.hostname or "").lower()
-    if hostname not in _LOCAL_HOSTS:
+    if hostname not in _TRUSTED_HOSTS:
         return JSONResponse({"detail": "Dashboard is available on localhost only."}, status_code=403)
 
     if request.method == "POST":
         origin = request.headers.get("origin")
         if origin:
             parsed = urlsplit(origin)
-            if parsed.netloc.lower() != request.headers.get("host", "").lower():
+            # In production, Caddy authenticates the public dashboard and only the
+            # Next service can reach this container. The configured HTTPS origin is
+            # still checked here so a different website cannot issue approval POSTs.
+            is_trusted_origin = origin.rstrip("/").lower() in _TRUSTED_ORIGINS
+            if not is_trusted_origin and parsed.netloc.lower() != request.headers.get("host", "").lower():
                 return JSONResponse({"detail": "Cross-origin requests are not allowed."}, status_code=403)
 
     response = await call_next(request)

@@ -41,6 +41,42 @@ versions. Confirm the environment is healthy with `python -m pip check`.
 
 Outputs in `data/`: `tasks.md`, `calendar/*.ics`, `state.db`, `checkpoints.db`.
 
+### Next.js dashboard (optional)
+
+The built-in dashboard remains available at port 8000. A Next.js version lives in `web/` and
+proxies browser API calls to that local FastAPI service, so the Python process continues to own
+all credentials, polling, and approval execution.
+
+```powershell
+cd web
+npm install
+npm run dev
+```
+
+Open **http://localhost:3000** while the Python agent is running on port 8000. To point the
+Next.js proxy at a different local backend, set `INBOX_RELAY_API_URL`, for example
+`INBOX_RELAY_API_URL=http://127.0.0.1:8001 npm run dev`.
+
+### Deploy the Next.js dashboard securely
+
+Use `docker-compose.production.yml` on an always-on VM with a persistent disk. It runs the
+Python agent and Next.js on a private Docker network; only Caddy is public. Caddy provides HTTPS
+and requires a password before it forwards anything to the dashboard. Do **not** publish port
+8000 or 3000 separately.
+
+1. Point a domain's DNS A/AAAA record at the VM and allow inbound TCP ports 80 and 443.
+2. Copy `.env.production.example` values into the VM's private `.env` alongside the normal agent
+   settings. Generate a password hash with the command in that file and keep its single quotes.
+   Keep `DRY_RUN=true` for the
+   first deployment.
+3. Create `data/` and give it to the container user: `mkdir -p data && sudo chown -R 1000:1000 data`.
+4. Run `docker compose -f docker-compose.production.yml up -d --build`.
+5. Visit `https://<your-domain>`, sign in with the dashboard password, send a test email, and
+   approve only a dry-run action. Check `docker compose -f docker-compose.production.yml logs -f`.
+
+The named `caddy_data` volume contains TLS certificates; back it up along with `data/`. The agent
+is intentionally single-process because pending approvals use local SQLite state.
+
 Set `SEND_ICS_COPY=true` to attach an importable `.ics` backup for every approved event,
 including events successfully added to Google Calendar. Importing that attachment creates a
 second copy, so use it only as a backup.

@@ -1,13 +1,26 @@
+# -----------------------------------------------------------------------------
 # Secrets and machine-specific configuration
+# Keep examples such as .env.production.example in version control.
+# -----------------------------------------------------------------------------
 .env
 .env.local
+.env.production
 .env.*.local
 
-# Local runtime state: mail-processing databases, OAuth tokens, generated tasks, and calendar files
+# -----------------------------------------------------------------------------
+# Runtime state and user data
+# Contains SQLite databases, OAuth tokens, generated calendar files, and logs.
+# -----------------------------------------------------------------------------
 data/
 radicale/data/
+*.db
+*.sqlite
+*.sqlite3
+*.log
 
-# Python environments, build output, and caches
+# -----------------------------------------------------------------------------
+# Python
+# -----------------------------------------------------------------------------
 .venv/
 venv/
 env/
@@ -23,7 +36,26 @@ dist/
 .coverage
 htmlcov/
 
-# Local editor and operating-system files
+# -----------------------------------------------------------------------------
+# Next.js / Node.js frontend
+# -----------------------------------------------------------------------------
+web/node_modules/
+web/.next/
+web/out/
+web/npm-debug.log*
+web/yarn-debug.log*
+web/yarn-error.log*
+web/pnpm-debug.log*
+
+# -----------------------------------------------------------------------------
+# Docker and Caddy runtime files
+# -----------------------------------------------------------------------------
+caddy/data/
+caddy/config/
+
+# -----------------------------------------------------------------------------
+# Editors and operating systems
+# -----------------------------------------------------------------------------
 .vscode/
 .idea/
 .DS_Store

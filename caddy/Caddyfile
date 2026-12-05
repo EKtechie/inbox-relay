@@ -1,0 +1,15 @@
+{
+    email {$ACME_EMAIL}
+}
+
+# Caddy obtains and renews the TLS certificate automatically. Keep this file
+# free of real credentials: Compose injects the password hash from .env.
+{$DOMAIN} {
+    encode zstd gzip
+
+    basic_auth {
+        {$DASHBOARD_USER} {$DASHBOARD_PASSWORD_HASH}
+    }
+
+    reverse_proxy web:3000
+}
