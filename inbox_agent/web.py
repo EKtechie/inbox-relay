@@ -201,6 +201,12 @@ async def _poll_inbox(app: FastAPI) -> dict:
     processed = 0
     for message in fresh:
         if message.bulk:
+            store.record_triage("bulk", datetime.now(timezone.utc).isoformat())
+            store.mark_processed(message.uid)
+            continue
+        if store.sender_rule(message.sender_addr)["skip"]:
+            log.info("skipping uid=%s due to sender rule", message.uid)
+            store.record_triage("sender_rule", datetime.now(timezone.utc).isoformat())
             store.mark_processed(message.uid)
             continue
         processed += 1

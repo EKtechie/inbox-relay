@@ -112,10 +112,12 @@ def _system(extra: str) -> SystemMessage:
 
 
 def _render(e: dict) -> HumanMessage:
+    attachment_context = ", ".join(e.get("attachment_signals", [])) or "none"
     return HumanMessage(
         content=(
             f"<email>\nFrom: {e['sender']}\nTo: {e.get('recipient', '')}\nDate: {e['date']}\n"
-            f"Subject: {e['subject']}\n\n{e['body'][:6000]}\n</email>"
+            f"Subject: {e['subject']}\nAttachment labels (filenames only; may be wrong): "
+            f"{attachment_context}\n\n{e['body'][:6000]}\n</email>"
         )
     )
 
@@ -136,7 +138,9 @@ async def classify(state: State) -> dict:
                 "has_events is true only for a confirmed meeting/event or an invitation "
                 "the recipient should put on their calendar, not a date mentioned in "
                 "passing. Automated notifications are 'fyi'. Make the summary specific "
-                "to this email and do not invent context."
+                "to this email and do not invent context. Attachment labels are derived "
+                "only from filenames: mention them as likely document types, never claim "
+                "their contents or create an action from the filename alone."
             ),
             _render(state["email"]),
         ]
@@ -146,6 +150,11 @@ async def classify(state: State) -> dict:
     classification = out.model_dump()
     if _requests_availability_confirmation(state["email"]):
         classification["needs_reply"] = True
+    rules = store.sender_rule(state["email"].get("sender_addr", ""))
+    if rules["vip"]:
+        classification["urgency"] = "high"
+    if rules["no_reply"]:
+        classification["needs_reply"] = False
     return {"classification": classification}
 
 
@@ -237,7 +246,10 @@ async def extract(state: State) -> dict:
 
     acts: list[dict] = []
     reply_draft = ex.reply_draft
-    if not reply_draft and _requests_availability_confirmation(e):
+    no_reply = store.sender_rule(e.get("sender_addr", ""))["no_reply"]
+    if no_reply:
+        reply_draft = None
+    if not no_reply and not reply_draft and _requests_availability_confirmation(e):
         reply_draft = _availability_reply_draft()
     if reply_draft and c["needs_reply"]:
         subj = e["subject"]
@@ -319,6 +331,7 @@ def collect_approvals(state: State) -> dict:
                 "recipient": e.get("recipient", ""),
                 "received_at": e.get("date", ""),
                 "attachments": e.get("attachments", []),
+                "attachment_signals": e.get("attachment_signals", []),
                 "proposed_to": a["payload"].get("to", "") if a["kind"] == "reply" else "",
                 "available_slots": a["payload"].get("available_slots", []) if a["kind"] == "reply" else [],
                 "urgency": c["urgency"],

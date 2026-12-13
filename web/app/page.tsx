@@ -7,6 +7,7 @@ type ActionKind = "reply" | "task" | "event";
 type Pending = {
   thread_id: string; index: number; kind: ActionKind; urgency?: string; subject?: string;
   title?: string; sender?: string; summary?: string; preview?: string; source_excerpt?: string;
+  attachments?: string[]; attachment_signals?: string[];
   editable?: Record<string, string | null>; calendar_choices?: { key: string; label: string }[];
 };
 type Activity = { text: string; at: string; kind?: string; subject?: string; sender?: string; status?: string; file?: string };
@@ -81,6 +82,7 @@ export function Dashboard({ reviewOnly = false }: { reviewOnly?: boolean }) {
       {!pending.length ? <div className="empty"><strong>You’re all caught up.</strong><p>New suggested actions will appear here.</p></div> : <div className="cards">{displayedPending.map(item => <article className="card" key={`${item.thread_id}-${item.index}`}>
         <div className="meta"><span className={`tag ${item.kind}`}>{item.kind}</span><span>{item.urgency ?? "normal"} priority</span></div>
         <h3>{item.title || item.subject || "Email action"}</h3><p className="sender">From {item.sender || "unknown sender"}</p><p>{item.summary}</p>
+        {!!item.attachment_signals?.length && <p className="attachment-hints">Attachment hints: {item.attachment_signals.join(", ")}</p>}
         <label>Suggested {item.kind === "reply" ? "reply" : "action"}</label>
         {item.kind === "reply" && editing === item.thread_id ? <textarea value={drafts[item.thread_id] ?? item.preview ?? ""} onChange={event => setDrafts({ ...drafts, [item.thread_id]: event.target.value })} /> : <pre>{item.preview}</pre>}
         {item.source_excerpt && <details><summary>Read original email</summary><pre>{item.source_excerpt}</pre></details>}

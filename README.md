@@ -93,6 +93,30 @@ supports `/queue` for pending approvals and `/status` for the active mode and ca
 Edited reply drafts always show a final preview and require one more explicit confirmation before
 Inbox Relay uses them.
 
+Telegram also supports exact-sender rules, stored locally in `data/state.db`:
+
+```
+/vip sender@example.com          # mark suggestions from a sender as high priority
+/skip_sender sender@example.com  # discard future mail from a sender without an LLM call
+/no_reply sender@example.com     # keep task/event suggestions, but never draft a reply
+/rules                           # list sender rules
+/unrule sender@example.com       # remove every rule for a sender
+```
+
+Every day at `DIGEST_HOUR` (18:00 in `TIMEZONE` by default), Telegram receives a summary of
+automatic skips, completed actions, and approvals still waiting for review. Use `/digest` to send
+the same 24-hour summary immediately, or set `DIGEST_HOUR=-1` to disable scheduled digests.
+
+Attachment filenames are also labelled as likely invoices, resumes, meeting documents, or
+action-required PDFs on approval cards. These are filename-only hints: Inbox Relay does not open,
+upload, or treat attachment text as trusted instructions, and it never creates an action from a
+filename alone.
+
+Telegram approval cards with attachments include **View attachments**. It fetches the original
+files only when you tap it and sends them only to the configured Telegram chat; files are not saved
+by Inbox Relay. Forwarding is limited by `TELEGRAM_ATTACHMENT_MAX_BYTES` (20 MB by default) and
+`TELEGRAM_ATTACHMENT_MAX_COUNT` (5 by default).
+
 ---
 ## 2. Choose a calendar backend (`CALENDAR_BACKEND` in `.env`)
 

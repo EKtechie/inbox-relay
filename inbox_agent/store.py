@@ -57,6 +57,19 @@ _conn.executescript(
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS sender_rules (
+        sender_addr TEXT PRIMARY KEY COLLATE NOCASE,
+        vip INTEGER NOT NULL DEFAULT 0 CHECK(vip IN (0, 1)),
+        skip INTEGER NOT NULL DEFAULT 0 CHECK(skip IN (0, 1)),
+        no_reply INTEGER NOT NULL DEFAULT 0 CHECK(no_reply IN (0, 1)),
+        updated_at REAL NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS triage_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        happened_at TEXT NOT NULL,
+        outcome TEXT NOT NULL CHECK(outcome IN ('bulk', 'sender_rule'))
+    );
+    CREATE INDEX IF NOT EXISTS triage_log_happened_at_idx ON triage_log(happened_at DESC);
     """
 )
 _conn.commit()
@@ -290,6 +303,87 @@ def set_preference(key: str, value: str) -> None:
             "INSERT INTO preferences(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             (key, value),
         )
+
+
+_SENDER_RULES = {"vip", "skip", "no_reply"}
+
+
+def sender_rule(sender_addr: str) -> dict[str, bool]:
+    """Return exact-address preferences; unknown senders have no special treatment."""
+    with _lock:
+        row = _conn.execute(
+            "SELECT vip, skip, no_reply FROM sender_rules WHERE sender_addr=?",
+            (sender_addr.strip().lower(),),
+        ).fetchone()
+    return dict(zip(("vip", "skip", "no_reply"), map(bool, row))) if row else {
+        "vip": False, "skip": False, "no_reply": False,
+    }
+
+
+def set_sender_rule(sender_addr: str, rule: str, enabled: bool = True) -> dict[str, bool]:
+    """Enable or disable one preference for an exact email address."""
+    address = sender_addr.strip().lower()
+    if rule not in _SENDER_RULES:
+        raise ValueError("Unknown sender rule")
+    if not address:
+        raise ValueError("Sender address is required")
+    with _lock, _conn:
+        _conn.execute(
+            "INSERT OR IGNORE INTO sender_rules(sender_addr, updated_at) VALUES (?, ?)",
+            (address, time.time()),
+        )
+        _conn.execute(
+            f"UPDATE sender_rules SET {rule}=?, updated_at=? WHERE sender_addr=?",
+            (int(enabled), time.time(), address),
+        )
+        row = _conn.execute(
+            "SELECT vip, skip, no_reply FROM sender_rules WHERE sender_addr=?", (address,)
+        ).fetchone()
+    return dict(zip(("vip", "skip", "no_reply"), map(bool, row)))
+
+
+def clear_sender_rules(sender_addr: str) -> bool:
+    with _lock, _conn:
+        cursor = _conn.execute(
+            "DELETE FROM sender_rules WHERE sender_addr=?", (sender_addr.strip().lower(),)
+        )
+    return cursor.rowcount > 0
+
+
+def list_sender_rules() -> list[dict]:
+    with _lock:
+        rows = _conn.execute(
+            "SELECT sender_addr, vip, skip, no_reply FROM sender_rules ORDER BY sender_addr COLLATE NOCASE"
+        ).fetchall()
+    return [
+        {"sender_addr": address, "vip": bool(vip), "skip": bool(skip), "no_reply": bool(no_reply)}
+        for address, vip, skip, no_reply in rows
+    ]
+
+
+def record_triage(outcome: str, happened_at: str) -> None:
+    """Store lightweight automatic-triage counts for the daily digest."""
+    if outcome not in {"bulk", "sender_rule"}:
+        raise ValueError("Unknown triage outcome")
+    with _lock, _conn:
+        _conn.execute(
+            "INSERT INTO triage_log(happened_at, outcome) VALUES (?, ?)", (happened_at, outcome)
+        )
+        _conn.execute(
+            "DELETE FROM triage_log WHERE id NOT IN "
+            "(SELECT id FROM triage_log ORDER BY id DESC LIMIT 2000)"
+        )
+
+
+def triage_counts_since(since: str) -> dict[str, int]:
+    with _lock:
+        rows = _conn.execute(
+            "SELECT outcome, COUNT(*) FROM triage_log WHERE happened_at >= ? GROUP BY outcome",
+            (since,),
+        ).fetchall()
+    counts = {"bulk": 0, "sender_rule": 0}
+    counts.update(dict(rows))
+    return counts
 
 
 def snooze_approval(thread_id: str, approval_index: int, until_at: float) -> None:

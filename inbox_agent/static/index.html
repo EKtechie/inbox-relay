@@ -427,6 +427,7 @@
       addEmailDetail("To", item.recipient || item.proposed_to);
       addEmailDetail("Received", item.received_at ? new Date(item.received_at).toLocaleString() : "");
       addEmailDetail("Attachments", (item.attachments || []).join(", "));
+      addEmailDetail("Attachment hints", (item.attachment_signals || []).join(", "));
       if (emailDetails.childElementCount) main.append(emailDetails);
       main.append(element("div", "why-label", "Why suggested"));
       main.append(element("p", "summary", item.summary || ""));

@@ -1,7 +1,10 @@
 import asyncio
+from io import BytesIO
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time as clock_time, timedelta, timezone
+from email.utils import parseaddr
+from zoneinfo import ZoneInfo
 
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
@@ -18,7 +21,7 @@ from telegram.ext import (
 from . import actions, store
 from .config import settings
 from .graph import build_graph
-from .imap_client import fetch_unseen
+from .imap_client import fetch_attachments, fetch_unseen
 
 log = logging.getLogger(__name__)
 ICON = {"reply": "✉️", "task": "☑️", "event": "📅"}
@@ -28,6 +31,13 @@ def _cfg(tid: str) -> dict:
     return {"configurable": {"thread_id": tid}}
 
 
+def _sender_arg(ctx: ContextTypes.DEFAULT_TYPE) -> str | None:
+    """Parse one exact email address from a sender-rule command."""
+    raw = " ".join(ctx.args).strip()
+    address = parseaddr(raw)[1].lower()
+    return address if address and "@" in address and " " not in address else None
+
+
 async def pending(app: Application, tid: str):
     """Payload of the interrupt the graph is currently waiting on, or None."""
     st = await app.bot_data["graph"].aget_state(_cfg(tid))
@@ -35,6 +45,13 @@ async def pending(app: Application, tid: str):
         for itr in task.interrupts:
             return itr.value
     return None
+
+
+async def thread_email(app: Application, tid: str) -> dict | None:
+    """Return the original email state for an approved graph thread."""
+    state = await app.bot_data["graph"].aget_state(_cfg(tid))
+    email = state.values.get("email")
+    return email if isinstance(email, dict) else None
 
 
 async def _legacy_send_approval(app: Application, tid: str, p: dict) -> None:
@@ -70,6 +87,8 @@ def _approval_text(p: dict) -> str:
         lines.append(f"Received: {p['received_at']}")
     if p.get("attachments"):
         lines.append(f"Attachments: {', '.join(p['attachments'])}")
+    if p.get("attachment_signals"):
+        lines.append(f"Attachment hints: {', '.join(p['attachment_signals'])}")
     lines.extend([
         "",
         f"Why: {p.get('summary') or 'No summary available.'}",
@@ -97,6 +116,8 @@ async def send_approval(app: Application, tid: str, p: dict) -> None:
             InlineKeyboardButton("Next week", callback_data=f"snooze|{tid}|{p['index']}|168"),
         ],
     ]
+    if p.get("attachments"):
+        controls.insert(1, [InlineKeyboardButton("View attachments", callback_data=f"attachments|{tid}|{p['index']}")])
     msg = await app.bot.send_message(
         settings.telegram_chat_id,
         _approval_text(p),
@@ -119,6 +140,11 @@ async def drive(app: Application, payload, tid: str) -> bool:
         await send_approval(app, tid, nxt)
         return True
     for r in (result or {}).get("results", []):
+        store.record_activity(
+            r["text"], datetime.now(timezone.utc).isoformat(),
+            action_kind=r.get("kind"), subject=r.get("subject"), sender=r.get("sender"),
+            status=r.get("status", "completed"),
+        )
         await app.bot.send_message(settings.telegram_chat_id, r["text"][:4000])
         if r.get("file"):
             with open(r["file"], "rb") as f:
@@ -142,6 +168,12 @@ async def poll_inbox(context: ContextTypes.DEFAULT_TYPE) -> None:
             fresh.append(message)
     for m in fresh:
         if m.bulk:  # skip newsletters/automated mail without spending LLM quota
+            store.record_triage("bulk", datetime.now(timezone.utc).isoformat())
+            store.mark_processed(m.uid)
+            continue
+        if store.sender_rule(m.sender_addr)["skip"]:
+            log.info("skipping uid=%s due to sender rule", m.uid)
+            store.record_triage("sender_rule", datetime.now(timezone.utc).isoformat())
             store.mark_processed(m.uid)
             continue
         log.info("processing uid=%s subject=%r", m.uid, m.subject)
@@ -252,6 +284,48 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await q.message.reply_text(f"Original email\n\n{original[:3500]}")
         return
 
+    if decision == "attachments":
+        email = await thread_email(ctx.application, tid)
+        uid = (email or {}).get("uid")
+        if not uid:
+            await q.answer("Original email is unavailable.", show_alert=True)
+            return
+        await q.answer("Fetching attachments…")
+        try:
+            attachments = await asyncio.to_thread(fetch_attachments, str(uid))
+        except Exception:
+            log.exception("could not fetch attachments for thread %s", tid)
+            await q.message.reply_text("Could not retrieve the original attachments. They may no longer be in the inbox.")
+            return
+        if not attachments:
+            await q.message.reply_text("No downloadable attachments were found on the original email.")
+            return
+        maximum = max(1, min(settings.telegram_attachment_max_count, 10))
+        max_bytes = max(1, settings.telegram_attachment_max_bytes)
+        sent = 0
+        skipped = []
+        for name, payload in attachments[:maximum]:
+            if len(payload) > max_bytes:
+                skipped.append(f"{name} (over {max_bytes // (1024 * 1024)} MB limit)")
+                continue
+            document = BytesIO(payload)
+            document.name = name
+            try:
+                await ctx.application.bot.send_document(
+                    settings.telegram_chat_id, document=document, filename=name
+                )
+                sent += 1
+            except Exception:
+                log.exception("could not send attachment %r", name)
+                skipped.append(name)
+        if len(attachments) > maximum:
+            skipped.append(f"{len(attachments) - maximum} additional attachment(s) over the {maximum}-file limit")
+        summary = f"Sent {sent} attachment(s)."
+        if skipped:
+            summary += " Not sent: " + ", ".join(skipped)[:250]
+        await q.message.reply_text(summary)
+        return
+
     if decision == "snooze":
         try:
             hours = int(parts[3])
@@ -273,8 +347,12 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             return
         await q.answer()
         await q.edit_message_reply_markup(reply_markup=None)
+        current_draft = (p.get("preview") or "").strip()[:3500]
         prompt = await q.message.reply_text(
-            "Send your revised reply as a reply to this message. I will show a final preview before it is approved."
+            "Current drafted reply:\n\n"
+            f"{current_draft}\n\n"
+            "Copy this text, change only the wording you want, then send the complete revised reply "
+            "as a reply to this message. I will show a final preview before it is approved."
         )
         store.map_message(prompt.message_id, tid, idx)
         return
@@ -377,6 +455,102 @@ async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     )
 
 
+async def _digest_text(app: Application) -> str:
+    """Build a privacy-preserving 24-hour inbox summary for the owner."""
+    now = datetime.now(timezone.utc)
+    since = (now - timedelta(days=1)).isoformat()
+    triage = store.triage_counts_since(since)
+    activity = store.search_activity(date_from=since, limit=20)
+    completed = [item for item in activity if item.get("status") == "completed"]
+    pending_items = await _all_pending(app)
+    snoozes = store.active_snoozes()
+    visible = [(tid, item) for tid, item in pending_items if (tid, item["index"]) not in snoozes]
+    proposed = [item for _, item in visible if item.get("kind") in {"task", "event"}]
+
+    lines = ["Inbox Relay daily digest", "Last 24 hours"]
+    lines.append(
+        "Automatic triage: "
+        f"{triage['bulk']} newsletter/automated email(s), "
+        f"{triage['sender_rule']} sender-rule email(s) skipped."
+    )
+    lines.append(f"Completed actions: {len(completed)}.")
+    for item in completed[:5]:
+        lines.append(f"• {item.get('text', 'Completed action')[:180]}")
+    if len(completed) > 5:
+        lines.append(f"• and {len(completed) - 5} more")
+    lines.append(f"Needs review: {len(visible)} approval(s).")
+    for _, item in visible[:5]:
+        lines.append(f"• {item['kind'].title()}: {item.get('title') or item.get('subject', 'Inbox action')}")
+    if len(visible) > 5:
+        lines.append(f"• and {len(visible) - 5} more — use /queue")
+    if proposed:
+        lines.append(f"Task/event proposals awaiting review: {len(proposed)}.")
+    if snoozes:
+        lines.append(f"Snoozed approvals: {len(snoozes)}.")
+    return "\n".join(lines)[:4000]
+
+
+async def daily_digest(context: ContextTypes.DEFAULT_TYPE) -> None:
+    app = context.application
+    if settings.telegram_chat_id:
+        await app.bot.send_message(settings.telegram_chat_id, await _digest_text(app))
+
+
+async def cmd_digest(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if _is_owner(update):
+        await update.message.reply_text(await _digest_text(ctx.application))
+
+
+async def _set_rule(update: Update, ctx: ContextTypes.DEFAULT_TYPE, rule: str, label: str) -> None:
+    if not _is_owner(update):
+        return
+    address = _sender_arg(ctx)
+    if not address:
+        await update.message.reply_text(f"Usage: /{rule} sender@example.com")
+        return
+    store.set_sender_rule(address, rule, True)
+    await update.message.reply_text(f"{label} enabled for {address}.")
+
+
+async def cmd_vip(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    await _set_rule(update, ctx, "vip", "VIP priority")
+
+
+async def cmd_skip_sender(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    await _set_rule(update, ctx, "skip", "Always-skip")
+
+
+async def cmd_no_reply(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    await _set_rule(update, ctx, "no_reply", "No-reply drafts")
+
+
+async def cmd_unrule(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_owner(update):
+        return
+    address = _sender_arg(ctx)
+    if not address:
+        await update.message.reply_text("Usage: /unrule sender@example.com")
+        return
+    if store.clear_sender_rules(address):
+        await update.message.reply_text(f"Removed all sender rules for {address}.")
+    else:
+        await update.message.reply_text(f"No sender rules are set for {address}.")
+
+
+async def cmd_rules(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_owner(update):
+        return
+    rules = store.list_sender_rules()
+    if not rules:
+        await update.message.reply_text("No sender rules yet. Try /vip sender@example.com.")
+        return
+    lines = ["Sender rules:"]
+    for item in rules[:50]:
+        labels = [label for key, label in (("vip", "VIP"), ("skip", "skip"), ("no_reply", "no reply")) if item[key]]
+        lines.append(f"• {item['sender_addr']} — {', '.join(labels)}")
+    await update.message.reply_text("\n".join(lines))
+
+
 # ---------------- lifecycle ----------------
 async def post_init(app: Application) -> None:
     cm = AsyncSqliteSaver.from_conn_string(str(settings.data_dir / "checkpoints.db"))
@@ -385,6 +559,14 @@ async def post_init(app: Application) -> None:
     app.bot_data["saver"] = saver
     actions.TOOLS.update(await actions.load_tools())
     app.bot_data["graph"] = build_graph(saver)
+    if settings.telegram_chat_id and 0 <= settings.digest_hour <= 23:
+        app.job_queue.run_daily(
+            daily_digest,
+            time=clock_time(hour=settings.digest_hour, tzinfo=ZoneInfo(settings.timezone)),
+            name="daily_digest",
+        )
+    elif settings.digest_hour != -1:
+        log.warning("DIGEST_HOUR must be 0-23, or -1 to disable the daily digest")
     log.info("ready; tools=%s dry_run=%s", list(actions.TOOLS), settings.dry_run)
 
 
@@ -406,6 +588,12 @@ def build_app() -> Application:
     app.add_handler(CommandHandler("check", cmd_check))
     app.add_handler(CommandHandler("queue", cmd_queue))
     app.add_handler(CommandHandler("status", cmd_status))
+    app.add_handler(CommandHandler("digest", cmd_digest))
+    app.add_handler(CommandHandler("vip", cmd_vip))
+    app.add_handler(CommandHandler("skip_sender", cmd_skip_sender))
+    app.add_handler(CommandHandler("no_reply", cmd_no_reply))
+    app.add_handler(CommandHandler("unrule", cmd_unrule))
+    app.add_handler(CommandHandler("rules", cmd_rules))
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(
         MessageHandler(filters.TEXT & ~filters.COMMAND & filters.Chat(settings.telegram_chat_id), on_text)

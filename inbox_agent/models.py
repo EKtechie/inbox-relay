@@ -12,6 +12,10 @@ class EmailMsg(BaseModel):
     date: str = ""
     recipient: str = ""
     attachments: list[str] = Field(default_factory=list)
+    attachment_signals: list[str] = Field(
+        default_factory=list,
+        description="Safe labels inferred from attachment filenames; never attachment contents",
+    )
     body: str = ""
     bulk: bool = False  # newsletter / automated mail (List-Unsubscribe etc.)
 
